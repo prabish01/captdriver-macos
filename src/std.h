@@ -20,6 +20,10 @@
 #pragma once
 
 #define _POSIX_C_SOURCE 199309L /* try removing this if build fails */
+#ifdef __APPLE__
+/* macOS: keep BSD types (u_int, u_char...) visible for system headers pulled in by CUPS */
+#define _DARWIN_C_SOURCE 1
+#endif
 
 #include <stdbool.h>
 #include <stddef.h>

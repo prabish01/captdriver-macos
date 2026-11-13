@@ -80,7 +80,14 @@ static void decode_status(const uint8_t *s, size_t size)
 
 static void download_status(uint16_t cmd)
 {
-	uint8_t buf[0x10000];
+	/*
+	 * static: CHKSTATUS replies are short (8 bytes) but decode_status()
+	 * reads page counters further in. Keeping the buffer static means those
+	 * fields hold the last full (CHKXSTATUS) reply instead of uninitialised
+	 * stack memory. On macOS the stack garbage made CAPT_FIRE go out for
+	 * page 0 and the job hung at "Sending data to printer".
+	 */
+	static uint8_t buf[0x10000];
 	size_t size = sizeof(buf);
 	capt_sendrecv(cmd, NULL, 0, buf, &size);
 	decode_status(buf, size);
