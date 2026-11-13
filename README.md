@@ -1,3 +1,11 @@
+# captdriver for macOS
+
+**This repository adds macOS support (Apple Silicon and Intel) to captdriver.**
+It lets a Canon LBP2900 / LBP3000 print from a modern Mac. See **[macos/README.md](macos/README.md)** for install steps.
+It is based on [mounaiban/captdriver](https://github.com/mounaiban/captdriver); everything below is the original README.
+
+---
+
 # captdriver - alternative driver for Canon CAPT printers
 
 **Captdriver an alternative driver for Canon laser printers**
