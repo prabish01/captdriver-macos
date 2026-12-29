@@ -43,8 +43,11 @@ sudo bash macos/install.sh
 
 This copies the driver to `/Library/Printers/captdriver` (the normal CUPS filter folder is
 protected by System Integrity Protection), finds the USB printer and adds a print queue named
-`Canon_LBP2900_captdriver`. If you have more than one printer, it lists them so you can pass
-the one you want:
+`Canon_LBP2900_captdriver`. The queue is not tied to a serial number, so it uses whichever unit
+of that model is plugged in, for example one at home and one at the office.
+
+If more than one printer is plugged in, the installer lists them so you can pass the one you want.
+A queue added with a serial number only prints to that unit:
 
 ```sh
 sudo bash macos/install.sh "usb://Canon/LBP2900?serial=..."
