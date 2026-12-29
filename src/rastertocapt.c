@@ -28,6 +28,7 @@
 #include <string.h>
 
 #include <cups/raster.h>
+#include <cups/sidechannel.h>
 
 
 struct cached_page_s {
@@ -271,6 +272,16 @@ static void do_print(int fd)
 
 		if (! in_job) {
 			fprintf(stderr, "DEBUG: CAPT: rastertocapt: start job\n");
+			{
+				/* Drop any half-received page left by a cancelled or
+				 * interrupted job, or it shifts this one (tiled print). */
+				char dummy[1];
+				int dlen = 0;
+				cups_sc_status_t rs = cupsSideChannelDoRequest(
+					CUPS_SC_CMD_SOFT_RESET, dummy, &dlen, 10.0);
+				fprintf(stderr, "DEBUG: CAPT: soft reset status %d\n", (int) rs);
+				sleep(1);
+			}
 			if (ops->job_prologue)
 				ops->job_prologue(state);
 			in_job = true;

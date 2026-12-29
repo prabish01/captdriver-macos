@@ -151,6 +151,17 @@ const struct printer_ops_s *printer_detect(void)
 		pos = delim + 1;
 	}
 
+	/* macOS' usb backend sometimes reports the USB product string
+	 * ("Canon CAPT USB Device") instead of the IEEE 1284 model.
+	 * Fall back to the LBP2900 this queue is set up for. */
+	if (strstr(ieee, "Canon CAPT USB Device")) {
+		const struct printer_ops_s *ret;
+		fprintf(stderr, "DEBUG: CAPT: generic USB ID, assuming LBP2900\n");
+		ret = find_ops("LBP2900", 7);
+		if (ret)
+			return ret;
+	}
+
 	fprintf(stderr, "ERROR: CAPT: unknown printer '%s'\n", ieee);
 	exit(1);
 }

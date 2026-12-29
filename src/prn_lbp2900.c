@@ -356,10 +356,41 @@ static bool lbp2900_page_epilogue(struct printer_state_s *state, const struct pa
 		if (status->page_out == status->page_decoding)
 			return true;
 		if (FLAG(status, CAPT_FL_NOPAPER2) || FLAG(status, CAPT_FL_NOPAPER1)) {
-			fprintf(stderr, "DEBUG: CAPT: no paper\n");
-			if (FLAG(status, CAPT_FL_PRINTING) || FLAG(status, CAPT_FL_PROCESSING1))
+			if (FLAG(status, CAPT_FL_PRINTING) || FLAG(status, CAPT_FL_PROCESSING1)) {
+				usleep(200000);
 				continue;
-			return false;
+			}
+			/* The sheet was already picked and the engine is idle again:
+			 * the page came out even though page_out never moved (seen on
+			 * macOS when the tray runs empty). Don't resend the same page. */
+			if (status->page_printing == status->page_decoding) {
+				fprintf(stderr, "DEBUG: CAPT: page went through, tray now empty\n");
+				return true;
+			}
+			/* No sheet yet, but the printer already holds this page.
+			 * Resending the data would stack two copies in the printer
+			 * (tiled/shifted print), so wait for paper and fire again. */
+			fprintf(stderr, "DEBUG: CAPT: no paper, waiting for a sheet\n");
+			capt_sendrecv(CAPT_GPIO, lbp2900_gpio_blink, ARRAY_SIZE(lbp2900_gpio_blink), NULL, 0);
+			while (1) {
+				sleep(1);
+				status = lbp2900_get_status(state->ops);
+				if (FLAG(status, CAPT_FL_BUTTON))
+					break;
+				if (!FLAG(status, CAPT_FL_NOPAPER2) && !FLAG(status, CAPT_FL_NOPAPER1))
+					break;
+			}
+			fprintf(stderr, "DEBUG: CAPT: sheet loaded, printing held page\n");
+			capt_sendrecv(CAPT_GPIO, lbp2900_gpio_init, ARRAY_SIZE(lbp2900_gpio_init), NULL, 0);
+			sleep(2);
+			status = lbp2900_get_status(state->ops);
+			if (status->page_printing != status->page_decoding) {
+				lbp2900_wait_ready(state->ops);
+				capt_sendrecv(CAPT_FIRE, buf, 2, NULL, 0);
+				lbp2900_wait_ready(state->ops);
+				send_job_start(6, status->page_decoding);
+			}
+			continue;
 		}
 		sleep(1);
 	}
@@ -422,16 +453,27 @@ static void lbp2900_wait_user(struct printer_state_s *state)
 {
 	(void) state;
 
+	bool saw_nopaper = false;
+
 	capt_sendrecv(CAPT_GPIO, lbp2900_gpio_blink, ARRAY_SIZE(lbp2900_gpio_blink), NULL, 0);
 	lbp2900_wait_ready(state->ops);
 
 	while (1) {
 		const struct capt_status_s *status = lbp2900_get_status(state->ops);
+		bool nopaper = FLAG(status, CAPT_FL_NOPAPER1) || FLAG(status, CAPT_FL_NOPAPER2);
 		if (FLAG(status, CAPT_FL_BUTTON_ON)) {
 			fprintf(stderr, "DEBUG: CAPT: button activated\n");
 		}
 		if (FLAG(status, CAPT_FL_BUTTON)) {
 			fprintf(stderr, "DEBUG: CAPT: button pressed\n");
+			break;
+		}
+		/* Single-sheet feeding: continue as soon as a new sheet goes in. */
+		if (nopaper)
+			saw_nopaper = true;
+		else if (saw_nopaper) {
+			fprintf(stderr, "DEBUG: CAPT: paper loaded, continuing\n");
+			sleep(2);
 			break;
 		}
 		sleep(1);
