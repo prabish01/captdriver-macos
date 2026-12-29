@@ -1,8 +1,8 @@
 #!/bin/bash
 # Install captdriver on macOS and add a print queue for a USB Canon LBP2900/LBP3000.
 #
-#   sudo bash macos/install.sh            # auto-detects the printer
-#   sudo bash macos/install.sh "usb://Canon/LBP2900?serial=XXXX"   # pick one explicitly
+#   sudo bash macos/install.sh            # auto-detects; works with any unit of that model
+#   sudo bash macos/install.sh "usb://Canon/LBP2900?serial=XXXX"   # use only this unit
 #
 # The filter goes to /Library/Printers/captdriver because /usr/libexec/cups/filter
 # is protected by System Integrity Protection. The PPD points at it by absolute path.
@@ -30,7 +30,9 @@ if [ -z "$URI" ]; then
     printf '  %s\n' "${found[@]}"
     exit 1
   fi
-  URI="${found[0]}"
+  # Drop the serial number so the queue works with any unit of the same model
+  # (e.g. one at home and one at the office), not just the one plugged in now.
+  URI="${found[0]%%\?*}"
 fi
 echo "Printer: $URI"
 
