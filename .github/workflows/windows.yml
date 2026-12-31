@@ -1,0 +1,80 @@
+name: Windows
+on:
+  push:
+    branches: [windows, main]
+    paths: ['windows/**', '.github/workflows/windows.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.23', cache-dependency-path: windows/go.sum }
+      - name: Unit tests
+        run: go test -v .
+      - name: Build
+        env: { GOARCH: amd64, CGO_ENABLED: '0' }
+        run: go build -trimpath -ldflags '-s -w -H windowsgui' -o LBP2900-Setup.exe .
+      - name: Install with a pretend printer
+        run: |
+          $p = Start-Process .\LBP2900-Setup.exe -ArgumentList '-install','-silent','-install-fake','C:\fake.capt' -Wait -PassThru
+          Get-Content "$env:TEMP\lbp2900-setup-error.txt" -ErrorAction SilentlyContinue
+          "exit $($p.ExitCode)"
+          Get-Service LBP2900Share | Format-List Name, Status, StartType
+          Get-NetFirewallRule -DisplayName 'LBP2900 printer sharing' | Format-Table DisplayName, Profile, Enabled, Direction
+          Get-Printer | Format-Table Name, DriverName, PortName
+          if ($p.ExitCode) { exit 1 }
+      - name: Print from Windows
+        run: |
+          1..60 | ForEach-Object { "Row $_    Item $($_*7)    Total $($_*3300)" } | Out-Printer -Name 'Canon LBP2900 (shared)'
+          Add-Type -AssemblyName System.Drawing
+          $b = New-Object Drawing.Bitmap 1600, 2200
+          $r = New-Object Random 1
+          for ($i = 0; $i -lt 60000; $i++) { $b.SetPixel($r.Next(1600), $r.Next(2200), [Drawing.Color]::FromArgb($r.Next(256), $r.Next(256), $r.Next(256))) }
+          $g = [Drawing.Graphics]::FromImage($b)
+          $br = New-Object Drawing.Drawing2D.LinearGradientBrush ([Drawing.Point]::new(0,0)), ([Drawing.Point]::new(1600,2200)), ([Drawing.Color]::Black), ([Drawing.Color]::White)
+          $g.FillRectangle($br, 100, 100, 1400, 1500)
+          $d = New-Object Drawing.Printing.PrintDocument
+          $d.PrinterSettings.PrinterName = 'Canon LBP2900 (shared)'
+          $d.DocumentName = 'photo'
+          $d.add_PrintPage({ param($s, $e) $e.Graphics.DrawImage($b, $e.PageBounds) })
+          $d.Print()
+          $log = "$env:ProgramData\LBP2900 Share\log.txt"
+          for ($i = 0; $i -lt 60; $i++) { Start-Sleep 1; if ((Select-String 'state 9' $log).Count -ge 2) { break } }
+          Get-Content $log
+          Get-PrintJob -PrinterName 'Canon LBP2900 (shared)' | Format-Table
+          if ((Select-String 'state 9' $log).Count -lt 2) { exit 1 }
+      - name: Restart without a printer connected
+        if: always()
+        run: |
+          $p = Start-Process .\LBP2900-Setup.exe -ArgumentList '-install','-silent' -Wait -PassThru
+          "reinstall exit $($p.ExitCode)"
+          (Invoke-WebRequest http://localhost:631/).StatusCode
+          Copy-Item C:\fake.capt fake.capt
+          if ($p.ExitCode) { exit 1 }
+      - name: Uninstall
+        if: always()
+        run: |
+          $p = Start-Process "$env:ProgramFiles\LBP2900 Share\LBP2900Share.exe" -ArgumentList '-uninstall','-silent' -Wait -PassThru
+          "exit $($p.ExitCode)"
+          $left = @(Get-Service LBP2900Share -ErrorAction SilentlyContinue) + @(Get-Printer -Name 'Canon LBP2900 (shared)' -ErrorAction SilentlyContinue) + @(Get-NetFirewallRule -DisplayName 'LBP2900 printer sharing' -ErrorAction SilentlyContinue)
+          $left | Format-Table
+          if ($left.Count -or (Test-Path "$env:ProgramData\LBP2900 Share")) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.os }}
+          path: |
+            windows/LBP2900-Setup.exe
+            windows/fake.capt
