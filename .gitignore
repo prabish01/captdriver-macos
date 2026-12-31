@@ -19,3 +19,5 @@ src/rastertocapt
 # build outputs
 INSTALL
 ppd/
+dist/
+src/urftocapt

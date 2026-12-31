@@ -34,6 +34,14 @@
 #include <time.h>
 #include <unistd.h>
 
+/*
+ * The printer has 2 MB and must hold the whole compressed page before it
+ * prints. A real LBP2900 reported its buffer 9/15 free after 1.4 MB and 0/15
+ * after 2.0 MB; what is sent after that is lost and the page comes out cut off
+ * or tiled. Stay well below.
+ */
+#define LBP2900_MAX_PAGE (1400 * 1024)
+
 uint16_t job;
 
 struct printer_gpio_s {
@@ -517,6 +525,7 @@ static struct lbp2900_ops_s lbp2900_ops = {
 		.send_band = ops_send_band_hiscoa,
 		.cancel_cleanup = lbp2900_cancel_cleanup,
 		.wait_user = lbp2900_wait_user,
+		.max_page_size = LBP2900_MAX_PAGE,
 	},
 	.gpio = {
 		.init = lbp2900_gpio_init,
@@ -538,6 +547,7 @@ static struct lbp2900_ops_s lbp3000_ops = {
 		.send_band = ops_send_band_hiscoa,
 		.cancel_cleanup = lbp2900_cancel_cleanup,
 		.wait_user = lbp2900_wait_user,
+		.max_page_size = LBP2900_MAX_PAGE,
 	},
 	.gpio = {
 		.init = lbp2900_gpio_init,

@@ -8,6 +8,7 @@ rastertocapt_SOURCES = rastertocapt.c \
     generic-ops.h generic-ops.c \
     printer.h printer.c \
     paper.h paper.c \
+    screen.h screen.c \
     hiscoa-common.h hiscoa-common.c \
     hiscoa-compress.h hiscoa-compress.c
 

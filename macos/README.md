@@ -9,7 +9,7 @@ reports are welcome.
 
 ## What was changed for macOS
 
-Two small fixes to the upstream source:
+Fixes to the upstream source:
 
 1. **`src/std.h`**: defines `_DARWIN_C_SOURCE` on Apple platforms. With only
    `_POSIX_C_SOURCE`, the macOS SDK hides BSD types (`u_int`, `u_char`, ...) that the
@@ -20,9 +20,25 @@ Two small fixes to the upstream source:
    was stack garbage, so `CAPT_FIRE` was sent for page 0 and every job hung at
    "Sending data to printer".
 
+3. **`src/screen.c`**: full-page photos came out cut off or tiled. macOS draws greys as random
+   dots that barely compress, so a photo page needed 2-3 MB and the printer only has 2 MB. Pages
+   over 1.4 MB now get their photo areas redrawn with a regular dot pattern, which fits. Text and
+   smaller pages are unchanged.
+
+4. **`src/urftocapt.c`**: iPhones only list printers that offer Apple raster (`image/urf`), which
+   the macOS filters cannot read. This filter converts it.
+
 Plus `macos/build.sh`, `macos/install.sh` and `macos/uninstall.sh`.
 
-## Install
+## One-click installer
+
+`bash macos/build.sh && bash macos/make-pkg.sh` builds `dist/LBP2900-Setup.pkg`. Opening it installs
+the driver, adds the printer, shares it on the local network and announces it to iPhone and iPad
+(AirPrint). Anyone on the same network can then print to it. The Mac must be on and awake.
+
+The package is unsigned unless `SIGN_ID` is set, so macOS warns about it on other Macs.
+
+## Install from the command line
 
 You need the Xcode Command Line Tools and Homebrew.
 
@@ -86,6 +102,12 @@ sudo cupsctl --no-debug-logging   # when done
 
 ```sh
 sudo bash macos/uninstall.sh
+```
+
+If you used the one-click installer:
+
+```sh
+sudo bash /Library/Printers/captdriver/uninstall.sh
 ```
 
 ## Credits and license

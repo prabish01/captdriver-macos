@@ -53,6 +53,7 @@ struct printer_ops_s {
 	void (*send_band) (struct printer_state_s *state, const void *band, size_t size);
 	void (*cancel_cleanup) (struct printer_state_s *state);
 	void (*wait_user) (struct printer_state_s *state);
+	size_t max_page_size; /* compressed bytes the printer can hold, 0 = no limit */
 };
 
 const struct printer_ops_s *printer_detect(void);

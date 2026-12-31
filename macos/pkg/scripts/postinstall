@@ -1,0 +1,35 @@
+#!/bin/bash
+# Runs as root after the files are copied: add the printer, share it, start AirPrint.
+set -eu
+DEST=/Library/Printers/captdriver
+LABEL=io.github.captdriver-macos.airprint
+PLIST=/Library/LaunchDaemons/$LABEL.plist
+
+# Reuse a queue that already uses this driver, otherwise add one.
+QUEUE=""
+for ppd in /etc/cups/ppd/*.ppd; do
+  if grep -q "$DEST/rastertocapt" "$ppd" 2>/dev/null; then QUEUE="$(basename "$ppd" .ppd)"; break; fi
+done
+if [ -z "$QUEUE" ]; then
+  QUEUE=Canon_LBP2900_captdriver
+  # No serial number: works with any unit, and the printer can be plugged in later.
+  MODEL="$(lpinfo -v 2>/dev/null | sed -nE 's#.*usb://Canon/(LBP2900|LBP3000).*#\1#p' | head -1 || true)"
+  lpadmin -p "$QUEUE" -D "Canon LBP2900" -v "usb://Canon/${MODEL:-LBP2900}" \
+    -P "$DEST/CanonLBP-2900-3000.ppd" -E -o media=A4 -o printer-error-policy=abort-job
+fi
+# An existing queue may still have an older PPD without the iPhone filter.
+lpadmin -p "$QUEUE" -P "$DEST/CanonLBP-2900-3000.ppd"
+echo "$QUEUE" > "$DEST/queue"; chmod 644 "$DEST/queue"
+
+# If sharing was off, keep every other printer private when it is switched on.
+if ! cupsctl | grep -q '^_share_printers=1'; then
+  for p in $(lpstat -e 2>/dev/null); do
+    [ "$p" = "$QUEUE" ] || [ ! -f "/etc/cups/ppd/$p.ppd" ] || lpadmin -p "$p" -o printer-is-shared=false || true
+  done
+  cupsctl --share-printers
+fi
+lpadmin -p "$QUEUE" -D "Canon LBP2900" -o printer-is-shared=true
+
+launchctl bootout "system/$LABEL" 2>/dev/null || true
+launchctl bootstrap system "$PLIST" || echo "AirPrint helper will start at the next restart"
+exit 0

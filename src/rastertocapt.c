@@ -20,6 +20,7 @@
 #include "std.h"
 #include "printer.h"
 #include "paper.h"
+#include "screen.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -50,7 +51,8 @@ cups_raster_t *raster;
 
 /* compressor state */
 uint8_t *linebuf = NULL;
-uint8_t *bandbuf = NULL;
+uint8_t *pagebuf = NULL;
+uint8_t *screenbuf = NULL;
 uint8_t *compbuf = NULL;
 
 static inline size_t sizeof_struct_band_list_s(size_t size)
@@ -69,13 +71,18 @@ static size_t center_pixels(size_t small, size_t large, unsigned bpp)
 	return bypp * ((large_p - small_p) / 2);
 }
 
-static void free_cached_page(struct cached_page_s *cached_page)
+static void free_bands(struct cached_page_s *page)
 {
-	while (cached_page->bands) {
-		void *p = cached_page->bands;
-		cached_page->bands = cached_page->bands->next;
+	while (page->bands) {
+		void *p = page->bands;
+		page->bands = page->bands->next;
 		free(p);
 	}
+}
+
+static void free_cached_page(struct cached_page_s *cached_page)
+{
+	free_bands(cached_page);
 	free(cached_page);
 }
 
@@ -96,14 +103,49 @@ static void free_buffers(void)
 		free(compbuf);
 		compbuf = NULL;
 	}
-	if (bandbuf) {
-		free(bandbuf);
-		bandbuf = NULL;
+	if (pagebuf) {
+		free(pagebuf);
+		pagebuf = NULL;
+	}
+	if (screenbuf) {
+		free(screenbuf);
+		screenbuf = NULL;
 	}
 	if (linebuf) {
 		free(linebuf);
 		linebuf = NULL;
 	}
+}
+
+/* Compress a whole page bitmap into page->bands, return the total size */
+static size_t compress_bands(struct printer_state_s *state, struct cached_page_s *page,
+		const uint8_t *pixels, unsigned compsize)
+{
+	const struct page_dims_s *dims = &page->dims;
+	struct band_list_s **next = &page->bands;
+	size_t total = 0;
+	unsigned start;
+
+	for (start = 0; start < dims->num_lines; start += dims->band_size) {
+		struct band_list_s *band;
+		unsigned nlines = dims->band_size;
+		size_t size;
+		if (nlines > dims->num_lines - start)
+			nlines = dims->num_lines - start;
+		memset(compbuf, 0, compsize);
+		size = state->ops->compress_band(state, compbuf, compsize,
+				pixels + (size_t) start * dims->line_size, dims->line_size, nlines);
+		band = calloc(1, sizeof_struct_band_list_s(size));
+		if (! band)
+			abort();
+		band->size = size;
+		if (size)
+			memcpy(band->data, compbuf, size);
+		*next = band;
+		next = &band->next;
+		total += size;
+	}
+	return total;
 }
 
 static void compress_page_data(struct printer_state_s *state,
@@ -114,9 +156,8 @@ static void compress_page_data(struct printer_state_s *state,
 	const struct page_dims_s *dims = &page->dims;
 	const unsigned compsize = 2 * dims->line_size * dims->band_size;
 
-	struct band_list_s *last_band = NULL;
+	size_t size;
 	unsigned i;
-	unsigned iband;
 
 	unsigned shiftb = 0;
 	unsigned shiftl = 0;
@@ -146,46 +187,40 @@ static void compress_page_data(struct printer_state_s *state,
 	linebuf = calloc(1, header->cupsBytesPerLine);
 	if (! linebuf)
 		abort();
-	bandbuf = calloc(dims->line_size, dims->band_size);
-	if (! bandbuf)
+	pagebuf = calloc(dims->line_size, dims->num_lines);
+	if (! pagebuf)
 		abort();
 	compbuf = calloc(1, compsize);
 	if (! compbuf)
 		abort();
 
-	for (iband = 0; iband * dims->band_size < dims->num_lines; ++iband) {
-		struct band_list_s *new_band;
-		unsigned start = iband * dims->band_size;
-		unsigned nlines = dims->band_size;
-		unsigned iline;
-		size_t size;
-		memset(bandbuf, 0, dims->line_size * dims->band_size);
-		if (nlines + start >= dims->num_lines)
-			nlines = dims->num_lines - start;
-		for (iline = 0; iline < nlines; ++iline) {
-			if (iline + start < header->cupsHeight) {
-				if (cupsRasterReadPixels(raster, linebuf, header->cupsBytesPerLine)
-								!= header->cupsBytesPerLine) {
-					fprintf(stderr, "ERROR: CAPT: broken raster file\n");
-					exit(1);
-				}
-			} else {
-				memset(linebuf, 0, header->cupsBytesPerLine);
-			}
-			memcpy(bandbuf + iline * dims->line_size + shiftb, linebuf + shiftl, csize);
+	for (i = 0; i < dims->num_lines && i < header->cupsHeight; ++i) {
+		if (cupsRasterReadPixels(raster, linebuf, header->cupsBytesPerLine)
+						!= header->cupsBytesPerLine) {
+			fprintf(stderr, "ERROR: CAPT: broken raster file\n");
+			exit(1);
 		}
-		size = state->ops->compress_band(state, compbuf, compsize, bandbuf, dims->line_size, nlines);
-		new_band = calloc(1, sizeof_struct_band_list_s(size));
-		if (! new_band)
+		memcpy(pagebuf + (size_t) i * dims->line_size + shiftb, linebuf + shiftl, csize);
+	}
+
+	size = compress_bands(state, page, pagebuf, compsize);
+	fprintf(stderr, "DEBUG: CAPT: page data is %u bytes\n", (unsigned) size);
+
+	/* Too big for the printer's memory: use a dot pattern that compresses better */
+	if (state->ops->max_page_size && size > state->ops->max_page_size) {
+		unsigned level;
+		screenbuf = calloc(dims->line_size, dims->num_lines);
+		if (! screenbuf)
 			abort();
-		new_band->size = size;
-		if (size)
-			memcpy(new_band->data, compbuf, size);
-		if (! page->bands)
-			page->bands = new_band;
-		if (last_band)
-			last_band->next = new_band;
-		last_band = new_band;
+		for (level = 1; level <= SCREEN_LEVELS && size > state->ops->max_page_size; ++level) {
+			screen_page(screenbuf, pagebuf, dims->line_size, dims->num_lines, level);
+			free_bands(page);
+			size = compress_bands(state, page, screenbuf, compsize);
+			fprintf(stderr, "DEBUG: CAPT: page too big, dot pattern %u: %u bytes\n",
+					level, (unsigned) size);
+		}
+		if (size > state->ops->max_page_size)
+			fprintf(stderr, "WARNING: CAPT: page may not fit in printer memory\n");
 	}
 
 	/* discard end of image, if any */
